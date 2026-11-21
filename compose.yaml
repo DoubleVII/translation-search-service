@@ -1,0 +1,22 @@
+services:
+  search:
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    env_file: .env
+    environment:
+      TS_HOST: 0.0.0.0
+      TS_CACHE_PATH: /app/data/search.sqlite3
+    volumes:
+      - search-data:/app/data
+      # Optional corpus: mount and set TS_LEAKAGE_CORPUS=/app/corpus.json in .env.
+      # - ./data/leakage_corpus.json:/app/corpus.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+volumes:
+  search-data:

@@ -1,0 +1,35 @@
+{
+  "requests_per_phase": 200,
+  "offered_qps": 20,
+  "upstream_delay_seconds": 0.2,
+  "corpus_filter_enabled": true,
+  "phases": {
+    "cold": {
+      "requests": 200,
+      "errors": 0,
+      "elapsed_seconds": 10.403,
+      "completed_qps": 19.22,
+      "upstream_calls": 200,
+      "latency_p50_ms": 355.09,
+      "latency_p95_ms": 435.03
+    },
+    "warm": {
+      "requests": 200,
+      "errors": 0,
+      "elapsed_seconds": 9.995,
+      "completed_qps": 20.01,
+      "upstream_calls": 0,
+      "latency_p50_ms": 43.83,
+      "latency_p95_ms": 44.28
+    },
+    "coalesced": {
+      "requests": 64,
+      "errors": 0,
+      "elapsed_seconds": 0.394,
+      "completed_qps": 162.4,
+      "upstream_calls": 1,
+      "latency_p50_ms": 362.71,
+      "latency_p95_ms": 367.0
+    }
+  }
+}

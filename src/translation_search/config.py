@@ -6,10 +6,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="TS_", env_file=".env", env_ignore_empty=True, extra="ignore"
+        env_prefix="TS_",
+        env_file=".env",
+        env_ignore_empty=True,
+        extra="ignore",
+        allow_inf_nan=False,
     )
 
     deepseek_api_key: SecretStr = SecretStr("")
+    deepseek_backup_api_key: SecretStr = SecretStr("")
+    admin_api_key: SecretStr = SecretStr("")
+    operations_path: Path | None = None
+    stale_if_error: float = Field(86400, ge=0)
+    circuit_threshold: int = Field(5, ge=1)
+    circuit_cooldown: float = Field(30, gt=0)
     service_api_key: SecretStr = SecretStr("")
     upstream_url: str = "https://api.deepseek.com/v1/tools/search"
     trust_env: bool = True

@@ -3,6 +3,11 @@ services:
     build: .
     init: true
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       - "127.0.0.1:8080:8080"
     env_file: .env
@@ -11,8 +16,9 @@ services:
       TS_CACHE_PATH: /app/data/search.sqlite3
     volumes:
       - search-data:/app/data
-      # Optional corpus: mount and set TS_LEAKAGE_CORPUS=/app/corpus.json in .env.
-      # - ./data/leakage_corpus.json:/app/corpus.json:ro
+      # For the shared corpus path in .env.example, enable the mount below.
+      # Grant the container user (UID 10001) read access to the corpus first.
+      # - /home/zfs01/yangs/data/translation-search-service-data/corpus:/home/zfs01/yangs/data/translation-search-service-data/corpus:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
       interval: 30s

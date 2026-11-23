@@ -32,25 +32,35 @@ class Cache:
     async def open(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.db = await aiosqlite.connect(self.path, isolation_level=None)
+        try:
+            await self._initialize()
+        except BaseException:
+            await self.db.close()
+            raise
+
+    async def _initialize(self):
         await self.db.execute("PRAGMA journal_mode=WAL")
         await self.db.execute("PRAGMA busy_timeout=5000")
         await self.db.execute("""CREATE TABLE IF NOT EXISTS search_cache (
             namespace TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL,
             response TEXT NOT NULL, created REAL NOT NULL,
             PRIMARY KEY(namespace, key))""")
+        await self.db.execute(
+            "CREATE INDEX IF NOT EXISTS search_cache_expiry ON search_cache(namespace, created)"
+        )
 
     async def close(self):
         await self.db.close()
 
-    async def get(self, key: str) -> dict | None:
+    async def get(self, key: str, stale_for: float = 0) -> dict | None:
         async with self.db.execute(
             "SELECT response, created FROM search_cache WHERE namespace=? AND key=?",
             (self.namespace, key),
         ) as cursor:
             row = await cursor.fetchone()
-        if row is None or (self.ttl and time.time() - row[1] >= self.ttl):
+        if row is None or (self.ttl and time.time() - row[1] >= self.ttl + stale_for):
             return None
-        return json.loads(row[0])
+        return validate_response(json.loads(row[0]))
 
     async def put(self, key: str, request: dict, response: dict, created: float | None = None):
         await self.db.execute(
@@ -64,11 +74,13 @@ class Cache:
             ),
         )
 
-    async def prune(self) -> int:
+    async def prune(self, stale_for: float = 0, max_rows: int = -1) -> int:
         if not self.ttl:
             return 0
         cursor = await self.db.execute(
-            "DELETE FROM search_cache WHERE created < ?", (time.time() - self.ttl,)
+            "DELETE FROM search_cache WHERE rowid IN ("
+            "SELECT rowid FROM search_cache WHERE namespace=? AND created < ? LIMIT ?)",
+            (self.namespace, time.time() - self.ttl - stale_for, max_rows),
         )
         return cursor.rowcount
 

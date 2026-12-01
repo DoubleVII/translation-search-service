@@ -74,6 +74,16 @@ class Cache:
             ),
         )
 
+    async def counts(self) -> dict:
+        now = time.time()
+        async with self.db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN ? = 0 OR created > ? "
+            "THEN 1 ELSE 0 END), 0) FROM search_cache WHERE namespace=?",
+            (self.ttl, now - self.ttl, self.namespace),
+        ) as cursor:
+            total, fresh = await cursor.fetchone()
+        return {"total": total, "fresh": fresh, "expired": total - fresh, "checked_at": now}
+
     async def prune(self, stale_for: float = 0, max_rows: int = -1) -> int:
         if not self.ttl:
             return 0

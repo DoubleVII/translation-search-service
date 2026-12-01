@@ -13,6 +13,10 @@ import aiosqlite
 logger = logging.getLogger("translation_search.operations")
 RETENTION = 7 * 86400
 HOT_FIELDS = {
+    "balance_check_interval",
+    "balance_check_timeout",
+    "balance_low_cny",
+    "balance_low_usd",
     "deepseek_api_key",
     "deepseek_backup_api_key",
     "upstream_qps",
@@ -23,6 +27,7 @@ HOT_FIELDS = {
     "retry_base",
     "retry_max",
     "cache_ttl",
+    "cache_write_timeout",
     "stale_if_error",
     "circuit_threshold",
     "circuit_cooldown",
@@ -37,6 +42,7 @@ class Operations:
         self.dirty = set()
         self.events = deque(maxlen=100)
         self.alerts = {}
+        self.mail_last_sent = {}
         self.active = 0
         self.peak_active = 0
         self.peak_qps = 0
@@ -68,6 +74,7 @@ class Operations:
         self.totals.update(state.get("totals", {}))
         self.events.extend(state.get("events", []))
         self.alerts.update(state.get("alerts", {}))
+        self.mail_last_sent.update(state.get("mail_last_sent", {}))
         self.peak_active = state.get("peak_active", 0)
         self.peak_qps = state.get("peak_qps", 0)
         async with self.db.execute(
@@ -139,6 +146,7 @@ class Operations:
                 "totals": dict(self.totals),
                 "events": list(self.events),
                 "alerts": dict(self.alerts),
+                "mail_last_sent": dict(self.mail_last_sent),
                 "peak_active": self.peak_active,
                 "peak_qps": self.peak_qps,
             }

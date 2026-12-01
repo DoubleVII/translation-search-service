@@ -98,9 +98,12 @@ def create_app(settings: Settings | None = None, service: SearchService | None =
 
     @app.get("/admin/status", dependencies=[Depends(admin_authorize)])
     async def admin_status(minutes: int = Query(60, ge=1, le=10080)):
+        cache = await service.cache_status()
         return {
             **service.ops.snapshot(minutes),
+            "cache": cache,
             "runtime": service.runtime_status(),
+            "balances": service.balance.snapshot(),
             "pending": len(service.tasks),
             "max_pending": settings.max_pending,
             "status": "degraded" if service.ops.alerts else "ok",

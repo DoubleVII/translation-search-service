@@ -370,3 +370,73 @@ async def test_retry_budget_update_during_request_is_safe(tmp_path):
         with pytest.raises(SearchError, match="retries_exhausted"):
             await s.search(SearchRequest(query="new budget"))
         assert calls == 3
+
+
+async def test_dashboard_cache_counts_and_batch_accounting(tmp_path):
+    config = settings(tmp_path, admin_api_key="admin", cache_ttl=10)
+    async with dashboard(config, lambda r: httpx.Response(200, json={"results": []})) as (s, c):
+        # Multiple namespaces and expired entries must not inflate current fresh entries.
+        await s.cache.put("old", {}, {"results": []}, time.time() - 20)
+        await s.cache.db.execute(
+            "INSERT INTO search_cache VALUES (?, ?, ?, ?, ?)",
+            ("other-provider", "other", "{}", '{"results": []}', time.time()),
+        )
+        body = {"queries": [{"query": "first", "span_id": 0}, {"query": "second", "span_id": 1}]}
+        assert (await c.post("/v1/search/batch", json=body)).status_code == 200
+        assert (await c.post("/v1/search", json={"query": "first"})).status_code == 200
+        c.headers["Authorization"] = "Bearer admin"
+        response = (await c.get("/admin/status")).json()
+        assert response["totals"]["requests"] == 3
+        assert response["totals"]["http_requests"] == 2
+        assert response["totals"]["upstream_attempts"] == 2
+        assert response["totals"]["cache"] == 1
+        assert response["cache"]["total"] == 3
+        assert response["cache"]["fresh"] == 2
+        assert response["cache"]["expired"] == 1
+        config.cache_ttl = 0
+        s.cache.ttl = 0
+        counts = await s.cache.counts()
+        assert counts["fresh"] == counts["total"] == 3
+        assert counts["expired"] == 0
+
+
+async def test_cache_counts_failure_keeps_dashboard_available(tmp_path, monkeypatch):
+    async def broken():
+        raise aiosqlite.OperationalError("unavailable")
+
+    async with dashboard(settings(tmp_path, admin_api_key="admin"), lambda r: None) as (s, c):
+        monkeypatch.setattr(s.cache, "counts", broken)
+        c.headers["Authorization"] = "Bearer admin"
+        response = await c.get("/admin/status")
+        assert response.status_code == 200
+        assert response.json()["cache"] == {"available": False}
+
+
+async def test_cache_write_timeout_default_and_hot_update(tmp_path, monkeypatch):
+    config = settings(tmp_path, request_timeout=5)
+    assert config.cache_write_timeout == 0.2
+    async with dashboard(config, lambda r: httpx.Response(200, json={"results": []})) as (s, c):
+        original = s.cache.put
+
+        async def delayed(*args, **kwargs):
+            await asyncio.sleep(0.12)
+            await original(*args, **kwargs)
+
+        monkeypatch.setattr(s.cache, "put", delayed)
+        await s.search(SearchRequest(query="default permits over 100ms"))
+        assert "cache_write_unavailable" not in s.ops.alerts
+        c.headers["Authorization"] = "Bearer admin"
+        # Configure authorization for this test without reading the environment.
+        from pydantic import SecretStr
+
+        config.admin_api_key = SecretStr("admin")
+        for invalid in (0, -1):
+            assert (
+                await c.patch("/admin/config", json={"cache_write_timeout": invalid})
+            ).status_code == 422
+        response = await c.patch("/admin/config", json={"cache_write_timeout": 0.01})
+        assert response.status_code == 200
+        assert response.json()["cache_write_timeout"] == 0.01
+        assert s.ops.config["cache_write_timeout"] == 0.01
+        await s.search(SearchRequest(query="configured shorter timeout"))
+        assert "cache_write_unavailable" in s.ops.alerts

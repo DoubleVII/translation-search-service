@@ -7,9 +7,11 @@ from email.utils import parsedate_to_datetime
 import aiosqlite
 import httpx
 
+from .balance import BalanceMonitor
 from .cache import Cache, digest, validate_response
 from .config import Settings
 from .filtering import LeakFilter, corpus_rows
+from .mail import AlertMailer
 from .metrics import Metrics
 from .models import SearchRequest, SearchResponse
 from .operations import HOT_FIELDS, Operations
@@ -80,9 +82,13 @@ class SearchService:
         self.failures = 0
         self.circuit_until = 0.0
         self.probing = False
+        self.cache_counts = None
+        self.cache_counts_lock = asyncio.Lock()
         self.cache_started = False
         self.maintenance_task = None
         self.metrics.bind_operations(self)
+        self.balance = BalanceMonitor(self)
+        self.mailer = AlertMailer(settings, self.ops, self.balance.mail_network_ready)
 
     async def open(self):
         try:
@@ -125,6 +131,8 @@ class SearchService:
             )
 
         self.maintenance_task = asyncio.create_task(self._maintenance())
+        self.balance.start()
+        self.mailer.start()
 
     async def _maintenance(self):
         while True:
@@ -135,11 +143,12 @@ class SearchService:
                     self.cache_started = True
                 await self.cache.prune(self.settings.stale_if_error, max_rows=10000)
                 self.ops.resolve("cache_unavailable")
-                self.ops.resolve("cache_write_unavailable")
             except (aiosqlite.Error, OSError, ValueError):
                 self.ops.alert("cache_unavailable")
 
     async def close(self):
+        await self.mailer.close()
+        await self.balance.close()
         if self.maintenance_task:
             self.maintenance_task.cancel()
             await asyncio.gather(self.maintenance_task, return_exceptions=True)
@@ -154,6 +163,17 @@ class SearchService:
                 await self.cache.close()
         finally:
             await self.ops.close()
+
+    async def cache_status(self):
+        async with self.cache_counts_lock:
+            if self.cache_counts and time.time() - self.cache_counts["checked_at"] < 30:
+                return {"available": True, **self.cache_counts}
+            try:
+                async with asyncio.timeout(1):
+                    self.cache_counts = await self.cache.counts()
+                return {"available": True, **self.cache_counts}
+            except (TimeoutError, aiosqlite.Error, OSError, AttributeError):
+                return {"available": False, **(self.cache_counts or {})}
 
     def runtime_status(self):
         values = {
@@ -204,6 +224,8 @@ class SearchService:
                     self.ops.resolve(
                         "main_key_rejected" if name == "deepseek_api_key" else "backup_key_rejected"
                     )
+            if any("api_key" in name or name.startswith("balance_") for name in changes):
+                self.balance.changed()
             self.ops.resolve("runtime_config_invalid")
             self.ops.event("runtime_config_updated", slot=slot)
             return self.runtime_status()
@@ -356,7 +378,9 @@ class SearchService:
                 remaining = deadline.when() - asyncio.get_running_loop().time()
                 try:
                     # A slow or locked cache must not discard an upstream success.
-                    async with asyncio.timeout(min(0.1, max(0, remaining / 2))):
+                    async with asyncio.timeout(
+                        min(self.settings.cache_write_timeout, max(0, remaining / 2))
+                    ):
                         await self.cache.put(key, body, response)
                     self.ops.resolve("cache_write_unavailable")
                 except (aiosqlite.Error, OSError, ValueError, AttributeError, TimeoutError):

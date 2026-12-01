@@ -28,11 +28,13 @@ curl http://127.0.0.1:8080/v1/search \
 
 ## 运行监控与在线配置
 
-设置独立的 `TS_ADMIN_API_KEY` 后打开 `/dashboard` 登录。可查看访问量、峰值 QPS/并发、缓存命中率、7 天分钟曲线和故障告警，并更新主备 API key、限速、超时、重试与降级参数。`TS_DEEPSEEK_BACKUP_API_KEY` 配置备用密钥；main 被上游以 401/402/403 拒绝后自动切换并告警，更新主密钥后可在面板切回 main。
+设置独立的 `TS_ADMIN_API_KEY` 后打开 `/dashboard` 登录。可查看访问量、峰值 QPS/并发、缓存命中率、7 天分钟曲线、主备账户余额、网络心跳和故障告警，并更新主备 API key、限速、超时、重试与降级参数。`TS_DEEPSEEK_BACKUP_API_KEY` 配置备用密钥；main 被上游以 401/402/403 拒绝后自动切换并告警，更新主密钥后可在面板切回 main。
 
 热配置持久化后优先于同名启动配置。管理 API 使用独立管理员凭据，默认关闭；所有密钥均不回显。详细配置、指标口径、降级行为和存储恢复说明见 [可用性与运行面板](docs/availability.md)。
 
 ## API 与 RL 接入
+
+告警可通过 Agent Mail CLI 发送邮件；设置 `TS_ALERT_EMAIL_TO` 后启用，安装、授权与启动方式见 [告警邮件](docs/mail-alerts.md)。
 
 | 接口 | 用途 |
 | --- | --- |
